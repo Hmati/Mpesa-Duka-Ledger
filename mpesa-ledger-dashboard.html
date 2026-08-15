@@ -1,0 +1,961 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>M-Pesa Ledger — Small Business Dashboard (Client-side)</title>
+
+<!-- Verified CDN libraries -->
+<!-- PapaParse 5.3.2 -->
+<script src="https://cdn.jsdelivr.net/npm/papaparse@5.3.2/papaparse.min.js"></script>
+<!-- Chart.js 3.9.1 -->
+<script src="https://cdn.jsdelivr.net/npm/chart.js@3.9.1/dist/chart.min.js"></script>
+<!-- pdfjs-dist 3.3.122 (UMD build) and worker (verified) -->
+<script src="https://cdn.jsdelivr.net/npm/pdfjs-dist@3.3.122/build/pdf.min.js"></script>
+<!-- worker assigned from the matching version below in script -->
+<style>
+  :root{
+    --bg:#faf6f1;
+    --card:#ffffff;
+    --muted:#6b6b6b;
+    --accent:#b05b2c; /* warm earthy */
+    --accent-2:#e6a86b;
+    --success:#2d7a3e;
+    --danger:#b02a2a;
+    --glass: rgba(255,255,255,0.85);
+    font-family: "Inter", "Segoe UI", system-ui, -apple-system, Roboto, "Helvetica Neue", Arial;
+  }
+  html,body{height:100%;margin:0;background:linear-gradient(180deg,#fffaf7 0%,#fbf3ea 100%);color:#2b2b2b}
+  .container{max-width:1100px;margin:24px auto;padding:20px;}
+  header{display:flex;align-items:center;gap:16px;margin-bottom:12px}
+  header h1{margin:0;font-size:20px;letter-spacing:0.2px}
+  .privacy{background:var(--card);padding:10px;border-radius:8px;box-shadow:0 1px 3px rgba(0,0,0,0.05);display:flex;justify-content:space-between;align-items:center}
+  .privacy small{color:var(--muted)}
+  .controls{display:flex;gap:8px;align-items:center}
+  button{background:var(--accent);color:white;border:0;padding:8px 12px;border-radius:6px;cursor:pointer}
+  button.secondary{background:transparent;color:var(--accent);border:1px solid var(--accent)}
+  button.ghost{background:transparent;border:1px dashed #ddd;color:var(--muted)}
+  #dropzone{margin-top:16px;padding:18px;border-radius:10px;border:2px dashed rgba(176,91,44,0.12);background:linear-gradient(180deg,rgba(230,168,107,0.06),transparent);display:flex;align-items:center;gap:12px}
+  #dropzone.dragover{border-color:var(--accent);background:linear-gradient(180deg,rgba(176,91,44,0.06),rgba(230,168,107,0.02))}
+  #dropzone p{margin:0}
+  .file-chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+  .chip{background:var(--card);padding:8px 10px;border-radius:999px;box-shadow:0 1px 2px rgba(0,0,0,0.04);display:flex;gap:10px;align-items:center}
+  .chip small{color:var(--muted);font-size:12px}
+  .dashboard{margin-top:18px;display:none;gap:16px}
+  .grid{display:grid;grid-template-columns:repeat(12,1fr);gap:12px}
+  .card{background:var(--card);padding:14px;border-radius:10px;box-shadow:0 4px 18px rgba(0,0,0,0.04)}
+  .stat{display:flex;flex-direction:column;gap:6px}
+  .stat .value{font-weight:700;font-size:18px}
+  .charts{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  .chart-wrap{height:260px;position:relative}
+  table{width:100%;border-collapse:collapse}
+  th,td{padding:8px;border-bottom:1px solid #efefef;text-align:left;font-size:13px}
+  .muted{color:var(--muted)}
+  .recommendation{border-left:4px solid var(--accent-2);padding:10px;margin-bottom:8px;border-radius:6px;background:linear-gradient(90deg,rgba(230,168,107,0.04),transparent)}
+  .recommendation.warn{border-color:var(--danger);background:linear-gradient(90deg,rgba(176,42,42,0.04),transparent)}
+  .recommendation.good{border-color:var(--success);background:linear-gradient(90deg,rgba(45,122,62,0.04),transparent)}
+  .controls-row{display:flex;gap:8px;align-items:center;margin-bottom:8px}
+  .search{padding:8px 10px;border-radius:8px;border:1px solid #eee;width:220px}
+  .pill{background:var(--accent-2);color:white;padding:6px 8px;border-radius:6px;font-size:12px}
+  footer{margin-top:18px;font-size:12px;color:var(--muted)}
+  @media(max-width:900px){.charts{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<div class="container" role="main">
+  <header>
+    <h1>M-Pesa Ledger — Small business dashboard (client-only)</h1>
+    <div style="margin-left:auto" class="controls">
+      <button id="sampleBtn" class="ghost">Load sample statement</button>
+      <button id="downloadBtn" class="secondary" disabled>Download summary</button>
+      <button id="clearBtn" class="secondary">Clear data</button>
+    </div>
+  </header>
+
+  <div class="privacy" aria-live="polite">
+    <div>
+      <strong>Privacy — No data leaves your browser</strong>
+      <div style="font-size:13px;color:var(--muted)">All parsing & analysis happens in-memory in this tab. Refresh or use "Clear data" to wipe state instantly.</div>
+    </div>
+    <div style="text-align:right;font-size:12px;color:var(--muted)">Supported: M-Pesa CSV & PDF. CSV is most reliable; PDF is best-effort.</div>
+  </div>
+
+  <section id="uploader" style="margin-top:12px">
+    <div id="dropzone" tabindex="0">
+      <div style="width:56px;height:56px;border-radius:8px;background:linear-gradient(180deg,var(--accent),var(--accent-2));display:flex;align-items:center;justify-content:center;color:white;font-weight:700">MP</div>
+      <div>
+        <p><strong>Drag & drop M-Pesa CSV/PDF files</strong> (multiple months supported) or <label for="fileInput" style="color:var(--accent);cursor:pointer;text-decoration:underline">browse</label></p>
+        <div class="muted" style="font-size:13px">CSV: official M-Pesa export OR generic transaction CSV (date, details, amount columns). PDF parsing is heuristic.</div>
+      </div>
+      <input id="fileInput" type="file" accept=".csv,.pdf,text/csv,application/pdf" multiple style="display:none"/>
+    </div>
+    <div class="file-chips" id="fileChips"></div>
+  </section>
+
+  <section id="dashboard" class="dashboard">
+    <div class="grid" style="margin-top:12px">
+      <div class="card" style="grid-column: span 4">
+        <div class="stat">
+          <div class="muted">Total received</div>
+          <div class="value" id="totalIn">—</div>
+          <div class="muted">Total sent</div>
+          <div class="value" id="totalOut">—</div>
+          <div class="muted">Net cash flow</div>
+          <div class="value" id="netFlow">—</div>
+          <div class="muted">Total fees</div>
+          <div class="value" id="totalFees">—</div>
+        </div>
+      </div>
+
+      <div class="card" style="grid-column: span 4">
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <div><strong>Filters</strong><div class="muted" style="font-size:13px">Narrow the visible transactions</div></div>
+          <div class="muted" id="rangeInfo">—</div>
+        </div>
+        <div style="margin-top:8px;display:flex;gap:8px;align-items:center">
+          <input type="date" id="fromDate" class="search"/>
+          <input type="date" id="toDate" class="search"/>
+          <select id="categoryFilter" class="search">
+            <option value="">All categories</option>
+          </select>
+        </div>
+        <div style="margin-top:8px;display:flex;gap:8px">
+          <input id="tableSearch" class="search" placeholder="Search details or counterparty"/>
+          <button id="applyFilters" class="ghost">Apply</button>
+          <button id="clearFilters" class="ghost">Reset</button>
+        </div>
+      </div>
+
+      <div class="card" style="grid-column: span 4">
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <div><strong>Quick stats</strong><div class="muted" style="font-size:13px">At-a-glance signals</div></div>
+          <div><span class="pill" id="periodSpan">—</span></div>
+        </div>
+        <div style="margin-top:10px">
+          <div class="muted">Days analyzed: <span id="daysCount">—</span></div>
+          <div class="muted">Active business days: <span id="activeDays">—</span></div>
+          <div class="muted">Top category: <span id="topCategory">—</span></div>
+          <div class="muted">Top counterparty: <span id="topCounterparty">—</span></div>
+        </div>
+      </div>
+
+      <div class="card" style="grid-column: span 8">
+        <strong>Daily inflow / outflow</strong>
+        <div class="chart-wrap" id="dailyChartWrap"><canvas id="dailyChart"></canvas></div>
+      </div>
+
+      <div class="card" style="grid-column: span 4">
+        <strong>Weekday net flow</strong>
+        <div class="chart-wrap" id="weekdayChartWrap"><canvas id="weekdayChart"></canvas></div>
+      </div>
+
+      <div class="card" style="grid-column: span 6">
+        <strong>Category breakdown</strong>
+        <div class="chart-wrap" id="categoryChartWrap"><canvas id="categoryChart"></canvas></div>
+      </div>
+
+      <div class="card" style="grid-column: span 6">
+        <strong>Top counterparties (by total value)</strong>
+        <div style="margin-top:8px;max-height:220px;overflow:auto">
+          <table id="counterpartyTable"><thead><tr><th>Counterparty</th><th>In</th><th>Out</th><th>Net</th></tr></thead><tbody></tbody></table>
+        </div>
+      </div>
+
+      <div class="card" style="grid-column: span 12">
+        <strong>Recommendations</strong>
+        <div id="recommendations" style="margin-top:8px"></div>
+      </div>
+
+      <div class="card" style="grid-column: span 12">
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <strong>Transactions</strong>
+          <div class="muted">Rows: <span id="txCount">0</span></div>
+        </div>
+        <div style="margin-top:8px;max-height:320px;overflow:auto">
+          <table id="txTable"><thead><tr>
+            <th>Date</th><th>Details</th><th>Category</th><th>Counterparty</th><th>In</th><th>Out</th><th>Balance</th>
+          </tr></thead><tbody></tbody></table>
+        </div>
+      </div>
+n      </div>
+    </div>
+n  </section>
+
+  <footer>
+    Built for small-business bookkeeping; CSV first, PDF best-effort. No backend. Feel free to refresh the page to wipe history.
+  </footer>
+</div>
+
+<script>
+/*
+  M-Pesa Ledger — Single-file app
+  - Uses PapaParse @5.3.2, Chart.js @3.9.1, pdfjs-dist @3.3.122 (UMD).
+  - No storage, no network after initial script load.
+  - Clear data button immediately wipes in-memory state and destroys charts.
+*/
+
+/* Ensure pdfjs worker path matches the pdf.min.js version we loaded */
+if (typeof pdfjsLib !== 'undefined') {
+  pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.3.122/build/pdf.worker.min.js';
+}
+
+/* --- In-memory state (no persistence) --- */nlet allTx = []; // array of transaction objects
+let charts = {}; // hold Chart.js instances
+let analytics = {}; // computed analytics snapshot
+let parsedFiles = []; // metadata for file chips
+
+/* Util: format currency */
+const fmt = num => {
+  if (num == null || isNaN(num)) return '—';
+  return (num < 0 ? '-': '') + 'KSh ' + Math.abs(num).toLocaleString(undefined, {minimumFractionDigits:2,maximumFractionDigits:2});
+};
+
+/* DOM nodes */
+const dropzone = document.getElementById('dropzone');
+const fileInput = document.getElementById('fileInput');
+const fileChips = document.getElementById('fileChips');
+const dashboard = document.getElementById('dashboard');
+const txTableBody = document.querySelector('#txTable tbody');
+const txCount = document.getElementById('txCount');
+const totalInEl = document.getElementById('totalIn');
+const totalOutEl = document.getElementById('totalOut');
+const netFlowEl = document.getElementById('netFlow');
+const totalFeesEl = document.getElementById('totalFees');
+const periodSpan = document.getElementById('periodSpan');
+const daysCount = document.getElementById('daysCount');
+const activeDays = document.getElementById('activeDays');
+const topCategoryEl = document.getElementById('topCategory');
+const topCounterpartyEl = document.getElementById('topCounterparty');
+const recommendationsEl = document.getElementById('recommendations');
+const downloadBtn = document.getElementById('downloadBtn');
+const clearBtn = document.getElementById('clearBtn');
+const sampleBtn = document.getElementById('sampleBtn');
+const categoryFilter = document.getElementById('categoryFilter');
+const tableSearch = document.getElementById('tableSearch');
+const fromDate = document.getElementById('fromDate');
+const toDate = document.getElementById('toDate');
+const applyFilters = document.getElementById('applyFilters');
+const clearFilters = document.getElementById('clearFilters');
+const rangeInfo = document.getElementById('rangeInfo');
+
+/* Drag & drop handling */ndropzone.addEventListener('dragover', e => {
+  e.preventDefault();
+  dropzone.classList.add('dragover');
+});ndropzone.addEventListener('dragleave', e => {
+  dropzone.classList.remove('dragover');
+});ndropzone.addEventListener('drop', e => {
+  e.preventDefault(); dropzone.classList.remove('dragover');
+  const files = Array.from(e.dataTransfer.files || []);
+  handleFiles(files);
+});ndropzone.addEventListener('click', () => fileInput.click());
+fileInput.addEventListener('change', e => handleFiles(Array.from(e.target.files || [])));
+
+/* Clear data: wipe all in-memory state and UI */
+clearBtn.addEventListener('click', clearAll);
+function clearAll() {
+  allTx = [];
+  parsedFiles = [];
+  analytics = {};
+  fileChips.innerHTML = '';
+  dashboard.style.display = 'none';
+  txTableBody.innerHTML = '';
+  txCount.textContent = '0';
+  recommendationsEl.innerHTML = '';
+  totalInEl.textContent = totalOutEl.textContent = netFlowEl.textContent = totalFeesEl.textContent = '—';
+  daysCount.textContent = activeDays.textContent = '—';
+  topCategoryEl.textContent = topCounterpartyEl.textContent = '—';
+  periodSpan.textContent = '—';
+  downloadBtn.disabled = true;
+  categoryFilter.innerHTML = '<option value="">All categories</option>';
+  // destroy charts if any
+  for (const k in charts) {
+    try { charts[k].destroy(); } catch(e){}
+  }
+  charts = {};wn  // remove any attached file input value
+  fileInput.value = '';wn  // clear filters
+  fromDate.value = toDate.value = '';wn  tableSearch.value = '';wn  rangeInfo.textContent = '—';
+  // ensure no lingering references
+  window.allTx = undefined;
+  setTimeout(()=>{ window.allTx = allTx; },0);
+}
+
+/* Utility: parse numeric amounts, tolerant to commas, negative signs */
+function parseAmount(s) {
+  if (s == null) return 0;
+  if (typeof s === 'number') return s;
+  s = String(s).replace(/\s+/g,'').replace(/,/g,'').replace(/KSh|KES|Sh|sh/ig,'');
+  if (s === '' || s === '-') return 0;
+  const n = parseFloat(s);
+  return isNaN(n) ? 0 : n;
+}
+
+/* Generic CSV parser that supports both official M-Pesa CSV and loose schemas */
+function parseCsvContent(text, fileName) {
+  return new Promise((resolve, reject) => {n    Papa.parse(text, {
+      header: true,
+      skipEmptyLines: true,
+      transformHeader: h => h.trim(),
+      complete: results => {
+        if (!results || !results.meta) return resolve([]);
+        const rows = results.data;
+        // detect columns case-insensitively
+        const lowerCols = Object.keys(rows[0]||{}).reduce((acc,k)=>{acc[k.toLowerCase().trim()]=k;return acc;},{});
+        const mapping = {};
+        // Official M-Pesa CSV columns: Receipt No., Completion Time, Details, Transaction Status, Paid In, Withdrawn, Balance.
+        mapping.receipt = lowerCols['receipt no.'] || lowerCols['receipt no'] || lowerCols['receipt no.'] || lowerCols['receipt'] || lowerCols['receipt no. '];
+        mapping.time = lowerCols['completion time'] || lowerCols['completiontime'] || lowerCols['time'] || lowerCols['date'] || lowerCols['transaction date'] || lowerCols['timestamp'];
+        mapping.details = lowerCols['details'] || lowerCols['description'] || lowerCols['narration'] || lowerCols['transaction details'];
+        mapping.status = lowerCols['transaction status'] || lowerCols['status'] || lowerCols['transactionstatus'];
+        mapping.paidIn = lowerCols['paid in'] || lowerCols['paidin'] || lowerCols['credit'] || lowerCols['in'] || lowerCols['amount in'];
+        mapping.withdrawn = lowerCols['withdrawn'] || lowerCols['withdrawal'] || lowerCols['debit'] || lowerCols['out'] || lowerCols['amount out'];
+        mapping.balance = lowerCols['balance'] || lowerCols['running balance'] || lowerCols['closing balance'];
+        mapping.amount = lowerCols['amount'] || null;
+
+        const parsed = rows.map((r, idx) => {
+          const receipt = mapping.receipt ? r[mapping.receipt] : (r['Receipt No.']||r['Receipt']||r['receipt']||'');
+          const rawTime = mapping.time ? r[mapping.time] : (r['Completion Time']||r['Date']||r['Timestamp']||'');
+          const details = mapping.details ? r[mapping.details] : (r['Details']||r['Description']||'');
+          const status = mapping.status ? r[mapping.status] : (r['Transaction Status']||'');
+          // amounts:
+          const paidIn = mapping.paidIn ? parseAmount(r[mapping.paidIn]) : 0;
+          const withdrawn = mapping.withdrawn ? parseAmount(r[mapping.withdrawn]) : 0;
+          // fallback single amount column: if amount positive => credit, negative or "DR" => debit
+          let amt = 0;
+          if (mapping.amount) amt = parseAmount(r[mapping.amount]);
+          // if no explicit credit/debit columns, attempt to infer:
+          let credit = paidIn || (amt>0 ? amt : 0);
+          let debit = withdrawn || (amt<0 ? Math.abs(amt) : 0);
+          // Balance column
+          const balance = mapping.balance ? parseAmount(r[mapping.balance]) : null;
+          // Normalize date
+          let date = parseDateLoose(rawTime);
+          if (!date) date = new Date(); // fallback
+          return {
+            id: (receipt && receipt.toString().trim()) || `${fileName || 'csv'}:${idx}`,
+            receipt: receipt && receipt.toString().trim(),
+            date: date,
+            details: (details || '').toString().trim(),
+            status: (status || '').toString().trim(),
+            paidIn: credit || 0,
+            withdrawn: debit || 0,
+            balance: (balance==null ? null : Number(balance)),
+            sourceFile: fileName || 'uploaded.csv'
+          };
+        });
+        resolve(parsed);
+      },
+      error: err => reject(err)
+    });
+  });
+}
+
+/* Parse PDF: best-effort extraction that reconstructs lines and extracts amounts */
+async function parsePdfFile(file) {
+  if (typeof pdfjsLib === 'undefined') {
+    alert('PDF parsing library not loaded.');
+    return [];
+  }_n  const arrayBuffer = await file.arrayBuffer();
+  const pdf = await pdfjsLib.getDocument({data: arrayBuffer}).promise;
+  let parsed = [];_n  for (let p = 1; p <= pdf.numPages; p++) {
+    try {
+      const page = await pdf.getPage(p);
+      const content = await page.getTextContent();
+      // cluster items by rounded y coordinate
+      const rows = {};
+      for (const item of content.items) {
+        // transform: item.transform[5] is y
+        const t = item.transform || item.transform;
+        const x = (item.transform && item.transform[4]) || 0;
+        const y = (item.transform && item.transform[5]) || 0;
+        const key = Math.round(y); // group by integer y
+        if (!rows[key]) rows[key] = [];
+        rows[key].push({x, str: item.str});
+      }
+      // build lines
+      const lineKeys = Object.keys(rows).map(k=>Number(k)).sort((a,b)=>b-a); // top to bottom
+      const lines = lineKeys.map(k => rows[k].sort((a,b)=>a.x-b.x).map(z=>z.str).join(' ').replace(/\s+/g,' ').trim());
+      // heuristic: each line may be a row or part of a row; find lines with amounts
+      for (const line of lines) {
+        // find up to three amounts in the line (e.g., Paid In, Withdrawn, Balance)
+        const amounts = [...line.matchAll(/-?\d{1,3}(?:,\d{3})*(?:\.\d{1,2})/g)].map(m=>parseAmount(m[0]));
+        // attempt to extract date/time and receipt id
+        // common receipt patterns are alphanumeric tokens often near start
+        const receiptMatch = line.match(/\b([A-Z0-9\-]{5,})\b/);
+        const dateMatch = line.match(/(\d{1,2}[\/\-]\d{1,2}[\/\-]\d{2,4}(?:\s+\d{1,2}:\d{2}:\d{2})?)/);
+        // fallback: try ISO date
+        const isoMatch = line.match(/\b(\d{4}-\d{2}-\d{2})(?:[ T]\d{2}:\d{2}:\d{2})?\b/);
+        const details = line.replace(/-?\d{1,3}(?:,\d{3})*(?:\.\d{1,2})/g,'').replace(/\s+/g,' ').trim();
+        let date = dateMatch ? parseDateLoose(dateMatch[0]) : (isoMatch ? new Date(isoMatch[1]) : null);
+        if (!date) {
+          // try find any date-like chunk
+          const anyDate = line.match(/\b\d{1,2}[\/\-]\d{1,2}[\/\-]\d{2,4}\b/);
+          if (anyDate) date = parseDateLoose(anyDate[0]);
+        }
+        // determine in/out from amounts (if single positive -> could be either)
+        let paidIn=0, withdrawn=0;
+        if (amounts.length === 3) {
+          // assume PaidIn, Withdrawn, Balance
+          paidIn = amounts[0] || 0;
+          withdrawn = amounts[1] || 0;
+        } else if (amounts.length === 2) {
+          // ambiguous; decide by keywords in details
+          if (/received|from|till|paybill|mpesa/i.test(details)) {
+            paidIn = amounts[0];
+            withdrawn = amounts[1] || 0;
+          } else {
+            // maybe Paid, Balance
+            paidIn = amounts[0];
+            withdrawn = 0;
+          }
+        } else if (amounts.length === 1) {
+          // decide by keywords
+          if (/\b(dr|withdrawal|withdrawn|paid out|sent|paybill to|till payment to|buy goods)/i.test(line)) {
+            withdrawn = amounts[0];
+          } else {
+            paidIn = amounts[0];
+          }
+        }
+        // create synthetic id when missing
+        const id = (receiptMatch && receiptMatch[1]) || `${file.name}:p${p}:${Math.abs(hashCode(line)).toString(36)}`;
+        parsed.push({
+          id,
+          receipt: receiptMatch ? receiptMatch[1] : null,
+          date: date || new Date(),
+          details: details,
+          status: '',
+          paidIn: paidIn || 0,
+          withdrawn: withdrawn || 0,
+          balance: (amounts.length ? amounts[amounts.length-1] : null),
+          sourceFile: file.name,
+          page: p
+        });
+      }
+    } catch (e) {
+      console.warn('PDF page parse failed', e);
+      continue;
+    }
+  }
+  return parsed;
+}
+
+/* Loose date parsing for multiple common formats */
+function parseDateLoose(s) {
+  if (!s) return null;
+  s = String(s).trim();
+  // patterns: dd/mm/yyyy hh:mm:ss or dd/mm/yy etc
+  const parts = s.match(/(\d{1,4}[-\/]\d{1,2}[-\/]\d{1,4})(?:[ T](\d{1,2}:\d{2}:\d{2}))?/);
+  if (parts) {
+    const datePart = parts[1];
+    const t = parts[2] || '00:00:00';
+    // normalize separators
+    const sep = datePart.indexOf('-')>=0 ? '-' : '/';
+    const comps = datePart.split(sep).map(c=>c.padStart(2,'0'));
+    // try detect ymd vs dmy
+    let year = comps[0], month = comps[1], day = comps[2];
+    if (year.length === 4) {
+      // assume y-m-d
+    } else {
+      // assume d/m/y
+      day = comps[0]; month = comps[1]; year = comps[2];
+      if (year.length === 2) year = '20' + year;
+    }
+    const iso = `${year}-${month.padStart(2,'0')}-${day.padStart(2,'0')}T${t}`;
+    const d = new Date(iso);
+    if (!isNaN(d)) return d;
+  }
+  // fallback Date constructor
+  const d2 = new Date(s);
+  return isNaN(d2) ? null : d2;
+}
+
+/* Simple hash for synthetic ids */
+function hashCode(str) {
+  let h=0; for(let i=0;i<str.length;i++){ h=((h<<5)-h)+str.charCodeAt(i); h |= 0;} return h;
+}
+
+/* Merge parsed transactions from multiple files: dedupe and sort */
+function mergeTransactions(arrays) {
+  let map = new Map();
+  for (const t of arrays.flat()) {
+    // normalize date to ISO day-time
+    const iso = (t.date instanceof Date) ? t.date.toISOString() : (new Date(t.date)).toISOString();
+    // key: receipt + date + in + out OR fallback id
+    const key = (t.receipt ? t.receipt : (t.id || '')) + '|' + iso + '|' + (t.paidIn||0) + '|' + (t.withdrawn||0);
+    if (!map.has(key)) {
+      map.set(key, {...t, date: new Date(iso)});
+    } else {
+      // merge balances if missing
+      const existing = map.get(key);
+      if ((existing.balance == null || existing.balance === 0) && t.balance) existing.balance = t.balance;
+    }
+  }
+  const merged = Array.from(map.values());
+  merged.sort((a,b)=>a.date - b.date);
+  return merged;
+}
+
+/* Classification rules (deterministic, keyword/regex-based) */
+const CATEGORY_RULES = [
+  {id:'paybill', name:'Pay Bill', re:/paybill|biller|pay bill/i},
+  {id:'till', name:'Buy Goods / Till', re:/till|till no|till payment|pay to till|merchant/i},
+  {id:'withdrawal', name:'Cash Withdrawal', re:/withdrawal|withdrawn|atm|cash withdraw|cashout|withdraw/i},
+  {id:'received', name:'Received from customer', re:/received from|received|from customer|payment received|rcvd from|customer/i},
+  {id:'deposit', name:'Cash Deposit', re:/deposit|cash deposit|deposited/i},
+  {id:'airtime', name:'Airtime', re:/airtime|safaricom airtime|airtime purchase|buy airtime/i},
+  {id:'data', name:'Data bundles', re:/data bundle|bundle|internet package/i},
+  {id:'fuliza', name:'Fuliza (overdraft)', re:/fuliza|overdraft/i},
+  {id:'loan', name:'Loan / Savings', re:/m-shwari|mshwari|kcb mpesa|kcb|loan|savings|bank transfer/i},
+  {id:'bank', name:'Bank Transfer', re:/bank transfer|to bank|from bank|bank i?d|swift/i},
+  {id:'fees', name:'Fees & Charges', re:/fee|charges|commission|mpesa charge|service charge|transaction fee/i},
+  {id:'reversal', name:'Reversal', re:/reversal|reversed|refund/i},
+  {id:'other', name:'Other', re:/./i}
+];
+
+/* Extract counterparty heuristics */
+function extractCounterparty(details) {
+  if (!details) return null;
+  // phone numbers: 07XXXXXXXX or +2547XXXXXXXX
+  const phone = details.match(/((?:\+254|254|0)7\d{8})/);
+  if (phone) return phone[1];
+  // "from JOHN DOE" or "received from JOHN" etc
+  let m = details.match(/(?:from|received from|recv from|by)\s+([A-Z][A-Za-z0-9\.\-&' ]{2,40})/i);
+  if (m) {
+    return m[1].trim();
+  }
+  // "to JOHN" patterns for outflows
+  m = details.match(/(?:to|pay to|sent to)\s+([A-Z][A-Za-z0-9\.\-&' ]{2,40})/i);
+  if (m) return m[1].trim();
+  return null;
+}
+
+/* Classify transactions and extract counterparty */
+function classifyTransaction(tx) {
+  const det = tx.details || '';
+  for (const rule of CATEGORY_RULES) {
+    if (rule.re && rule.re.test(det)) {
+      return {category: rule.id, categoryName: rule.name};
+    }
+  }
+  return {category:'other', categoryName:'Other'};
+}
+
+/* Compute analytics */
+function computeAnalytics(transactions) {
+  const totals = {in:0,out:0,fees:0};
+  const categoryMap = {};
+  const daily = {}; // dateStr => {in,out}
+  const weekday = [0,0,0,0,0,0,0]; // Mon-Sun aggregated net
+  const counterparty = {}; // name => {in,out}
+  let minBalance = Infinity;
+  let lowBalanceDays = {};
+  for (const tx of transactions) {
+    const inAmt = Number(tx.paidIn)||0;
+    const outAmt = Number(tx.withdrawn)||0;
+    totals.in += inAmt;
+    totals.out += outAmt;
+    // fees heuristic: category fees or 'charge' in details
+    if (/fee|charge|commission|transaction fee|mpesa charge/i.test(tx.details||'')) {
+      totals.fees += (inAmt + outAmt);
+    }
+    // categories
+    const {category, categoryName} = classifyTransaction(tx);
+    tx.category = category;
+    tx.categoryName = categoryName;
+    categoryMap[category] = categoryMap[category] || {name:categoryName, in:0, out:0, count:0};
+    categoryMap[category].in += inAmt;
+    categoryMap[category].out += outAmt;
+    categoryMap[category].count += 1;
+    // daily
+    const dStr = tx.date.toISOString().slice(0,10);
+    daily[dStr] = daily[dStr] || {in:0,out:0,balance:[]};
+    daily[dStr].in += inAmt;
+    daily[dStr].out += outAmt;
+    if (tx.balance != null) daily[dStr].balance.push(Number(tx.balance));
+    // weekday (0=Sun per JS; convert to Mon-first mapping)
+    const wd = tx.date.getDay(); // 0-6 (Sun-Sat)
+    weekday[wd] += (inAmt - outAmt);
+    // counterparties
+    const cp = extractCounterparty(tx.details) || '—';
+    tx.counterparty = cp;
+    counterparty[cp] = counterparty[cp] || {in:0,out:0,count:0};
+    counterparty[cp].in += inAmt;
+    counterparty[cp].out += outAmt;
+    counterparty[cp].count += 1;_n    // low balance detection
+    if (tx.balance != null) {
+      minBalance = Math.min(minBalance, Number(tx.balance));
+      if (Number(tx.balance) < 5000) { // arbitrary "low" threshold
+        lowBalanceDays[dStr] = (lowBalanceDays[dStr]||0)+1;
+      }
+    }
+  }
+  // compute day counts
+  const dayKeys = Object.keys(daily).sort();
+  const net = totals.in - totals.out;
+  const perDay = dayKeys.map(k => ({date:k, in:daily[k].in, out:daily[k].out, net:daily[k].in - daily[k].out}));
+  // top categories
+  const categories = Object.entries(categoryMap).map(([id, v]) => ({id, name:v.name, ...v, net: v.in - v.out}));
+  categories.sort((a,b)=>Math.abs(b.net) - Math.abs(a.net));
+  // counterparties
+  const cps = Object.entries(counterparty).map(([name, v]) => ({name, in:v.in, out:v.out, net:v.in - v.out, count:v.count}));
+  cps.sort((a,b)=>Math.abs(b.net) - Math.abs(a.net));
+
+  return {
+    totals, perDay, categories, topCounterparties: cps, weekdayNet: weekday,
+    period: {start: dayKeys[0]||null, end: dayKeys[dayKeys.length-1]||null},
+    daysAnalyzed: dayKeys.length,
+    activeDays: dayKeys.filter(d=>daily[d].in+daily[d].out>0).length,
+    minBalance: isFinite(minBalance) ? minBalance : null,
+    lowBalanceDaysCount: Object.keys(lowBalanceDays).length
+  };
+}
+
+/* Recommendation rules (self-contained functions) */
+const RULES = [
+  function feeBurdenRule(a) {
+    const percent = a.totals.in ? (a.totals.fees / a.totals.in) * 100 : 0;
+    if (percent > 2.5) {
+      return {severity:'warn', title:'High fee burden', detail:`Fees are ${percent.toFixed(1)}% of turnover. Consider negotiating rates, batching transfers, or using lower-fee channels.`};
+    } else if (percent < 0.8) {
+      return {severity:'good', title:'Low fee burden', detail:`Fees are only ${percent.toFixed(1)}% of turnover — good cost control.`};
+    }
+  },
+  function negativeNetRule(a) {
+    const net = a.totals.in - a.totals.out;
+    if (net < 0) {
+      return {severity:'warn', title:'Negative net cash flow', detail:`Net cash flow is ${fmt(net)} for the period — income is lower than outgoings.`};
+    }
+  },
+  function concentrationRule(a) {
+    const inflow = a.topCounterparties.filter(c=>c.in>0);
+    if (inflow.length) {
+      const top = inflow[0];
+      const pct = a.totals.in ? (top.in / a.totals.in) * 100 : 0;
+      if (pct > 40) {
+        return {severity:'warn', title:'Customer concentration', detail:`Top counterparty (${top.name}) makes up ${pct.toFixed(0)}% of inflows. Diversify customers to reduce risk.`};
+      } else {
+        return {severity:'good', title:'Healthy customer spread', detail:`Top counterparty is ${pct.toFixed(0)}% of inflows — reasonably diversified.`};
+      }
+    }
+  },
+  function fulizaRule(a) {
+    const f = a.categories.find(c=>/fuliza/i.test(c.name) || c.id==='fuliza');
+    if (f && f.count > 0) {
+      return {severity:'warn', title:'Fuliza / overdraft usage', detail:`Found ${f.count} Fuliza/overdraft transactions. Consider maintaining a buffer to reduce reliance on overdrafts.`};
+    }
+  },
+  function lowBalanceRule(a) {
+    if (a.lowBalanceDaysCount > Math.max(3, Math.floor(a.daysAnalyzed/10))) {
+      return {severity:'warn', title:'Frequent low-balance days', detail:`Balance dropped below recommended buffer on ${a.lowBalanceDaysCount} days. Consider increasing working capital.`};
+    }
+  },
+  function weekdaySkewRule(a) {
+    // weekdayNet is Sun-Sat
+    const total = a.weekdayNet.reduce((s,v)=>s+Math.abs(v),0) || 1;
+    // compute share for weekends (Sat=6, Sun=0)
+    const weekendShare = (Math.abs(a.weekdayNet[0]) + Math.abs(a.weekdayNet[6]))/total*100;
+    if (weekendShare > 40) {
+      return {severity:'warn', title:'Weekend business skew', detail:`~${weekendShare.toFixed(0)}% of activity occurs on weekends — consider staffing or scheduling adjustments.`};
+    }
+  },
+  function momRule(a) {
+    // compute month-over-month if enough
+    const perDay = a.perDay;
+    const monthly = {};
+    perDay.forEach(d => {
+      const m = d.date.slice(0,7);
+      monthly[m] = monthly[m] || {in:0,out:0};
+      monthly[m].in += d.in; monthly[m].out += d.out;
+    });
+    const months = Object.keys(monthly).sort();
+    if (months.length >= 2) {
+      const last = months[months.length-1], prev = months[months.length-2];
+      const delta = monthly[last].in - monthly[prev].in;
+      const pct = monthly[prev].in ? (delta / monthly[prev].in)*100 : 0;
+      if (pct < -5) return {severity:'warn', title:'Month-over-month decline', detail:`Inflows down ${Math.abs(pct).toFixed(1)}% vs prior month.`};
+      else return {severity:'good', title:'Month-over-month growth', detail:`Inflows changed ${pct.toFixed(1)}% vs prior month.`};
+    }
+  },
+  function dominantExpenseRule(a) {
+    const outCats = a.categories.filter(c=>c.out>0);
+    if (!outCats.length) return;
+    const dominant = outCats.reduce((p,c)=> (c.out>p.out?c:p), outCats[0]);
+    const pct = a.totals.out ? (dominant.out / a.totals.out)*100 : 0;
+    if (pct > 35) {
+      return {severity:'warn', title:'Dominant expense category', detail:`${dominant.name} accounts for ${pct.toFixed(0)}% of expenses. Review suppliers or negotiate pricing.`};
+    }
+  }
+];
+
+/* Render everything */
+function renderDashboard(transactions) {
+  if (!transactions || transactions.length === 0) return;
+  dashboard.style.display = 'block';
+  // compute analytics
+  analytics = computeAnalytics(transactions);
+  // stats
+  totalInEl.textContent = fmt(analytics.totals.in);
+  totalOutEl.textContent = fmt(analytics.totals.out);
+  netFlowEl.textContent = fmt(analytics.totals.in - analytics.totals.out);
+  totalFeesEl.textContent = fmt(analytics.totals.fees);
+  periodSpan.textContent = `${analytics.period.start || '—'} → ${analytics.period.end || '—'}`;
+  daysCount.textContent = analytics.daysAnalyzed || '—';
+  activeDays.textContent = analytics.activeDays || '—';
+  topCategoryEl.textContent = (analytics.categories[0] ? analytics.categories[0].name : '—');
+  topCounterpartyEl.textContent = (analytics.topCounterparties[0] ? analytics.topCounterparties[0].name : '—');
+  txCount.textContent = transactions.length;
+  downloadBtn.disabled = false;
+  rangeInfo.textContent = `${analytics.perDay.length} days`;
+  // recommendations
+  recommendationsEl.innerHTML = '';_n  for (const rule of RULES) {
+    try {
+      const r = rule(analytics);
+      if (r) {
+        const el = document.createElement('div');
+        el.className = 'recommendation ' + (r.severity === 'warn' ? 'warn' : (r.severity === 'good' ? 'good' : ''));
+        el.innerHTML = `<strong>${r.title}</strong><div class="muted" style="margin-top:6px">${r.detail}</div>`;
+        recommendationsEl.appendChild(el);
+      }
+    } catch(e){ console.error('rule error', e); }
+  }
+  // category chart
+  const catLabels = analytics.categories.map(c=>c.name);
+  const catData = analytics.categories.map(c=>Math.abs(c.net));
+  renderChart('categoryChart', 'doughnut', {
+    labels: catLabels, datasets: [{label:'Category net',data:catData,backgroundColor: generatePalette(catLabels.length)}]
+  }, {maintainAspectRatio:false});
+  // daily chart
+  const dailyLabels = analytics.perDay.map(d=>d.date);
+  const dailyIn = analytics.perDay.map(d=>d.in);
+  const dailyOut = analytics.perDay.map(d=>d.out);
+  renderChart('dailyChart', 'bar', {
+    labels: dailyLabels, datasets: [{type:'bar',label:'In',data:dailyIn,backgroundColor: 'rgba(45,122,62,0.7)'},{type:'bar',label:'Out',data:dailyOut,backgroundColor:'rgba(176,42,42,0.8)'}]
+  }, {maintainAspectRatio:false, stacked:false, scales:{x:{ticks:{maxRotation:0}}}});
+  // weekday chart (order Mon-Sun with labels)
+  const wd = analytics.weekdayNet;
+  if (wd && wd.length===7) {
+    const labels = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+    renderChart('weekdayChart','bar',{labels, datasets:[{label:'Net', data:wd, backgroundColor: wd.map(v => v>=0 ? 'rgba(45,122,62,0.7)' : 'rgba(176,42,42,0.8)')}]},{maintainAspectRatio:false});
+  }
+  // counterparties table
+  const cpBody = document.querySelector('#counterpartyTable tbody');
+  cpBody.innerHTML = '';
+  for (const cp of analytics.topCounterparties.slice(0,50)) {
+    const tr = document.createElement('tr');
+    tr.innerHTML = `<td>${escapeHtml(cp.name)}</td><td>${fmt(cp.in)}</td><td>${fmt(cp.out)}</td><td>${fmt(cp.net)}</td>`;
+    cpBody.appendChild(tr);
+  }
+  // transactions table (filtered view initially shows all)
+  renderTransactionTable(transactions);
+
+  // populate category filter options
+  categoryFilter.innerHTML = '<option value="">All categories</option>';
+  analytics.categories.forEach(c => {
+    const opt = document.createElement('option');
+    opt.value = c.id; opt.textContent = `${c.name} (${Math.round(Math.abs(c.net)).toLocaleString()})`;
+    categoryFilter.appendChild(opt);
+  });
+}
+
+/* Render transaction table with optional filters */
+function renderTransactionTable(transactions, opts={}) {
+  const search = (tableSearch.value || '').toLowerCase().trim();
+  const from = fromDate.value ? new Date(fromDate.value + 'T00:00:00') : null;
+  const to = toDate.value ? new Date(toDate.value + 'T23:59:59') : null;
+  const cat = categoryFilter.value || '';
+  txTableBody.innerHTML = '';
+  let visible = 0;
+  for (const tx of transactions) {
+    if (from && tx.date < from) continue;
+    if (to && tx.date > to) continue;
+    if (cat && tx.category !== cat) continue;
+    if (search) {
+      const hay = (tx.details + ' ' + tx.counterparty + ' ' + (tx.receipt||'')).toLowerCase();
+      if (!hay.includes(search)) continue;
+    }
+    const tr = document.createElement('tr');
+    tr.innerHTML = `<td>${tx.date.toLocaleString()}</td><td>${escapeHtml(tx.details)}</td><td>${escapeHtml(tx.categoryName||tx.category||'')}</td><td>${escapeHtml(tx.counterparty||'—')}</td><td>${tx.paidIn?fmt(tx.paidIn):''}</td><td>${tx.withdrawn?fmt(tx.withdrawn):''}</td><td>${tx.balance!=null?fmt(tx.balance):''}</td>`;
+    txTableBody.appendChild(tr);
+    visible++;
+  }
+  txCount.textContent = visible;
+}
+
+/* Chart renderer with guard rails */
+function renderChart(canvasId, type, data, opts) {
+  try {
+    if (typeof Chart === 'undefined') {
+      const el = document.getElementById(canvasId);
+      if (el) {
+        el.parentNode.innerHTML = '<div class="muted">Chart library failed to load. Try reloading the page (no data is stored).</div>';
+      }
+      return;
+    }
+    const ctx = document.getElementById(canvasId).getContext('2d');
+    if (charts[canvasId]) charts[canvasId].destroy();
+    charts[canvasId] = new Chart(ctx, Object.assign({
+      type,
+      data,
+      options: Object.assign({
+        maintainAspectRatio:false,
+        plugins: {legend:{position:'bottom'}},
+        scales: {y:{beginAtZero:true}}
+      }, opts || {})
+    }, {}));
+  } catch (e) {
+    console.error('Chart render error', e);
+    const el = document.getElementById(canvasId);
+    if (el) el.parentNode.innerHTML = '<div class="muted">Chart could not be rendered.</div>';
+  }
+}
+
+/* Palette generator */
+function generatePalette(n) {
+  const base = ['#b05b2c','#e6a86b','#2d7a3e','#b02a2a','#6b4f2b','#4a96c6','#7b2eb1','#b07b2c','#3aa76a'];
+  const out = [];
+  for (let i=0;i<n;i++) out.push(base[i%base.length]);
+  return out;
+}
+
+/* Escape HTML for safety */
+function escapeHtml(s){ if(!s) return s; return s.replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+
+/* Top-level file handling */
+async function handleFiles(files) {
+  if (!files || !files.length) return;
+  const parsedArrays = [];
+  for (const f of files) {
+    parsedFiles.push({name:f.name,size:f.size,type:f.type});
+    const chip = document.createElement('div'); chip.className='chip'; chip.innerHTML = `<div style="width:36px;height:36px;border-radius:6px;background:#f6f1ee;display:flex;align-items:center;justify-content:center;color:var(--muted);font-weight:700">F</div><div><strong>${escapeHtml(f.name)}</strong><div class="muted" style="font-size:12px">${(f.size/1024).toFixed(1)} KB</div></div>`;
+    fileChips.appendChild(chip);
+    try {
+      if (f.type === 'application/pdf' || f.name.toLowerCase().endsWith('.pdf')) {
+        const parsed = await parsePdfFile(f);
+        parsedArrays.push(parsed);
+      } else {
+        // read as text
+        const text = await f.text();
+        const parsed = await parseCsvContent(text, f.name);
+        parsedArrays.push(parsed);
+      }
+    } catch (e) {
+      console.error('file parse failed', f.name, e);
+      const errChip = document.createElement('div'); errChip.className='chip'; errChip.innerHTML = `<div style="color:${'var(--danger)'}">⚠</div><div><strong>${escapeHtml(f.name)}</strong><div class="muted" style="font-size:12px">Failed to parse</div></div>`;
+      fileChips.appendChild(errChip);
+    }
+  }
+  // merge, dedupe, classify
+  const merged = mergeTransactions(parsedArrays);
+  allTx = merged.map(tx => {
+    // ensure date is Date
+    if (!(tx.date instanceof Date)) tx.date = new Date(tx.date);
+    // normalize paidIn/withdrawn
+    tx.paidIn = Number(tx.paidIn)||0; tx.withdrawn = Number(tx.withdrawn)||0;
+    // assign category and counterparty
+    const cls = classifyTransaction(tx);
+    tx.category = cls.category; tx.categoryName = cls.categoryName;wn    tx.counterparty = extractCounterparty(tx.details) || '—';
+    return tx;
+  });
+  renderDashboard(allTx);
+}
+
+/* Download summary (client-side blob) */
+downloadBtn.addEventListener('click', () => {
+  const summary = {
+    generatedAt: new Date().toISOString(),
+    analytics,
+    transactions: allTx.map(t => ({
+      date: t.date.toISOString(),
+      details: t.details,
+      category: t.category,
+      counterparty: t.counterparty,
+      in: t.paidIn,
+      out: t.withdrawn,
+      balance: t.balance,
+      receipt: t.receipt
+    }))
+  };
+  const blob = new Blob([JSON.stringify(summary, null, 2)], {type:'application/json'});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `mpesa-summary-${new Date().toISOString().slice(0,10)}.json`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+});
+
+/* Filters apply */
+applyFilters.addEventListener('click', () => renderTransactionTable(allTx));
+clearFilters.addEventListener('click', () => { fromDate.value=''; toDate.value=''; categoryFilter.value=''; tableSearch.value=''; renderTransactionTable(allTx); });
+
+/* quick sample generator (official exported columns) */
+sampleBtn.addEventListener('click', loadSample);
+
+function loadSample() {
+  // Generate synthetic sample CSV string (official-export headers)
+  const header = ['Receipt No.','Completion Time','Details','Transaction Status','Paid In','Withdrawn','Balance'].join(',');
+  const start = new Date(); start.setDate(start.getDate()-45);
+  let curBal = 150000;
+  const rows = [];
+  const makeRow = (receipt, dt, details, inAmt, outAmt) => {
+    curBal = +(curBal + (inAmt||0) - (outAmt||0)).toFixed(2);
+    return [receipt, dt, '"' + details.replace(/"/g,'""') + '"', 'Success', inAmt?inAmt.toFixed(2):'', outAmt?outAmt.toFixed(2):'', curBal.toFixed(2)].join(',');
+  };
+  // Multiple customer payments some days
+  let r = 1000000;_n  for (let i=0;i<30;i++) {
+    const d = new Date(start); d.setDate(d.getDate()+i);
+    const customers = Math.random()>0.4 ? Math.floor(Math.random()*3)+1 : 0;
+    for (let c=0;c<customers;c++) {
+      const amt = Math.round((Math.random()*20000 + 2000)/10)*10;
+      rows.push(makeRow('RCPT'+(r++), d.toISOString().slice(0,19).replace('T',' '), `Mpesa Till 12345 Purchase from CUSTOMER ${Math.floor(Math.random()*200)}`, amt, 0));
+    }
+    // occasional supplier payment
+    if (Math.random() < 0.25) {
+      const amt = Math.round((Math.random()*40000 + 5000)/10)*10;
+      rows.push(makeRow('RCPT'+(r++), d.toISOString().slice(0,19).replace('T',' '), `Paybill 88888 Supplier Ltd`, 0, amt));
+    }
+    // weekly cash withdrawal on Fridays
+    if (d.getDay() === 5) {
+      const amt = 20000;
+      rows.push(makeRow('RCPT'+(r++), d.toISOString().slice(0,19).replace('T',' '), `Cash Withdrawal ATM`, 0, amt));
+    }
+    // occasional fuliza
+    if (Math.random() < 0.06) {
+      rows.push(makeRow('RCPT'+(r++), d.toISOString().slice(0,19).replace('T',' '), `Fuliza Overdraft`, 10000, 0));
+      // same day repayment sometimes
+      if (Math.random() > 0.5) {
+        rows.push(makeRow('RCPT'+(r++), d.toISOString().slice(0,19).replace('T',' '), `Fuliza Repayment`, 10000, 0));
+      }
+    }
+    // fees lines occasionally
+    if (Math.random() < 0.15) {
+      rows.push(makeRow('RCPT'+(r++), d.toISOString().slice(0,19).replace('T',' '), `Transaction fee`, 0, 80));
+    }
+  }
+  const csv = header + '\n' + rows.join('\n');
+  // parse the CSV string directly (simulate file)
+  parseCsvContent(csv, 'sample.csv').then(parsed => {
+    allTx = mergeTransactions([parsed]);
+    allTx = allTx.map(tx => { tx.date = new Date(tx.date); tx.paidIn = Number(tx.paidIn)||0; tx.withdrawn = Number(tx.withdrawn)||0; tx.counterparty = extractCounterparty(tx.details)||'—'; return tx; });
+    // clear any previous chips and show sample chip
+    fileChips.innerHTML = ''; const chip = document.createElement('div'); chip.className='chip'; chip.innerHTML = `<div style="width:36px;height:36px;border-radius:6px;background:#f6f1ee;display:flex;align-items:center;justify-content:center;color:var(--muted);font-weight:700">S</div><div><strong>sample.csv</strong><div class="muted" style="font-size:12px">${allTx.length} rows (synthetic)</div></div>`; fileChips.appendChild(chip);
+    renderDashboard(allTx);
+    // sanity check: ensure rules and charts render
+  }).catch(e => {
+    console.error('sample parse error', e);
+    alert('Could not load sample: ' + e.message);
+  });
+}
+
+/* initial empty state */nclearAll();
+
+/* Expose some internals to console for debugging during a session (but avoid persistence) */
+window.__mpesa = {
+  getTransactions: ()=>allTx,
+  getAnalytics: ()=>analytics,
+  clear: clearAll
+};
+</script>
+</body>
+</html>

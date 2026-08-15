@@ -1,0 +1,6 @@
+Date,Description,Amount,Type,Reference
+2026-08-01,Customer Payment,1500,Credit,CUST-001
+2026-08-02,Stock Purchase,-850,Debit,SUP-102
+2026-08-02,POS Sale,2200,Credit,SALE-44
+2026-08-03,Agent Withdrawal,-2000,Debit,ATM-8
+2026-08-05,Service Fee,-25,Debit,FEE-7
